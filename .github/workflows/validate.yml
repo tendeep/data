@@ -16,62 +16,81 @@ jobs:
           python3 - <<'EOF'
           import json, sys
 
-          def load(name):
-              with open(name, encoding="utf-8") as f:
+          def load(path):
+              with open(path, encoding="utf-8") as f:
                   return json.load(f)
 
-          failures = []
-          try:
-              meta = load("meta.json")
-              teams = load("teams.json")
-              players = load("players.json")
-              gaps = load("gaps.json")
-              lineups = load("lineups.json")
-          except Exception as e:
-              print(f"FAIL: a JSON file does not parse: {e}")
-              sys.exit(1)
+          def validate(prefix, expected_teams):
+              """Same rules for both sections. prefix is '' for the
+              men's files at the repo root, 'women/' for the women's.
+              expected_teams is the section's D1 team count (365 men,
+              363 women); meta counts must also match the files."""
+              failures = []
+              try:
+                  meta = load(prefix + "meta.json")
+                  teams = load(prefix + "teams.json")
+                  players = load(prefix + "players.json")
+                  gaps = load(prefix + "gaps.json")
+                  lineups = load(prefix + "lineups.json")
+              except Exception as e:
+                  print(f"FAIL: a JSON file under '{prefix or '.'}' "
+                        f"does not parse: {e}")
+                  sys.exit(1)
 
-          if len(teams) != 365:
-              failures.append(f"teams count {len(teams)} != 365")
-          if len(gaps) != 365:
-              failures.append(f"gaps count {len(gaps)} != 365")
-          if meta.get("teams") != len(teams):
-              failures.append(
-                  f"meta.teams {meta.get('teams')} != teams.json {len(teams)}")
-          if meta.get("players") != len(players):
-              failures.append(
-                  f"meta.players {meta.get('players')} != players.json {len(players)}")
-
-          missing_pace = [t["team"] for t in teams if "pace" not in t]
-          if missing_pace:
-              failures.append(f"teams missing pace: {missing_pace[:5]}")
-
-          no_key = [p["name"] for p in players if "jersey" not in p]
-          if no_key:
-              failures.append(f"players missing jersey key: {no_key[:5]}")
-          non_null = sum(1 for p in players if p.get("jersey"))
-          share = non_null / len(players) if players else 0
-          if share < 0.90:
-              failures.append(
-                  f"jersey non-null share {share:.1%} < 90% ({non_null}/{len(players)})")
-
-          for e in lineups:
-              b = {tuple(sorted(x["players"])) for x in e["best"]}
-              w = {tuple(sorted(x["players"])) for x in e["worst"]}
-              if b & w:
-                  failures.append(f"best/worst overlap for {e['team']}")
-              if "qualifying_units" not in e:
-                  failures.append(f"qualifying_units missing for {e['team']}")
-              elif e["qualifying_units"] < len(e["best"]) + len(e["worst"]):
+              if len(teams) != expected_teams:
                   failures.append(
-                      f"qualifying_units {e['qualifying_units']} < best+worst "
-                      f"{len(e['best']) + len(e['worst'])} for {e['team']}")
+                      f"{prefix}teams count {len(teams)} != {expected_teams}")
+              if len(gaps) != expected_teams:
+                  failures.append(
+                      f"{prefix}gaps count {len(gaps)} != {expected_teams}")
+              if meta.get("teams") != len(teams):
+                  failures.append(
+                      f"{prefix}meta.teams {meta.get('teams')} != "
+                      f"teams.json {len(teams)}")
+              if meta.get("players") != len(players):
+                  failures.append(
+                      f"{prefix}meta.players {meta.get('players')} != "
+                      f"players.json {len(players)}")
 
-          if failures:
-              for f in failures:
-                  print("FAIL:", f)
-              sys.exit(1)
-          print(f"OK: {len(teams)} teams, {len(players)} players, "
-                f"jersey coverage {share:.1%}, lineups disjoint, "
-                f"meta counts match.")
+              missing_pace = [t["team"] for t in teams if "pace" not in t]
+              if missing_pace:
+                  failures.append(
+                      f"{prefix}teams missing pace: {missing_pace[:5]}")
+
+              no_key = [p["name"] for p in players if "jersey" not in p]
+              if no_key:
+                  failures.append(
+                      f"{prefix}players missing jersey key: {no_key[:5]}")
+              non_null = sum(1 for p in players if p.get("jersey"))
+              share = non_null / len(players) if players else 0
+              if share < 0.90:
+                  failures.append(
+                      f"{prefix}jersey non-null share {share:.1%} < 90% "
+                      f"({non_null}/{len(players)})")
+
+              for e in lineups:
+                  b = {tuple(sorted(x["players"])) for x in e["best"]}
+                  w = {tuple(sorted(x["players"])) for x in e["worst"]}
+                  if b & w:
+                      failures.append(
+                          f"{prefix}best/worst overlap for {e['team']}")
+                  if "qualifying_units" not in e:
+                      failures.append(
+                          f"{prefix}qualifying_units missing for {e['team']}")
+                  elif e["qualifying_units"] < len(e["best"]) + len(e["worst"]):
+                      failures.append(
+                          f"{prefix}qualifying_units {e['qualifying_units']} "
+                          f"< best+worst {len(e['best']) + len(e['worst'])} "
+                          f"for {e['team']}")
+
+              if failures:
+                  for f in failures:
+                      print("FAIL:", f)
+                  sys.exit(1)
+              print(f"OK ({prefix or 'men'}): {len(teams)} teams, "
+                    f"{len(players)} players, jersey coverage {share:.1%}, "
+                    f"lineups disjoint, meta counts match.")
+
+          validate("", 365)
+          validate("women/", 363)
           EOF
