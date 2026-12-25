@@ -1,0 +1,77 @@
+name: Validate site data
+
+on:
+  push: # branch pushes and tag pushes
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Validate data files
+        run: |
+          python3 - <<'EOF'
+          import json, sys
+
+          def load(name):
+              with open(name, encoding="utf-8") as f:
+                  return json.load(f)
+
+          failures = []
+          try:
+              meta = load("meta.json")
+              teams = load("teams.json")
+              players = load("players.json")
+              gaps = load("gaps.json")
+              lineups = load("lineups.json")
+          except Exception as e:
+              print(f"FAIL: a JSON file does not parse: {e}")
+              sys.exit(1)
+
+          if len(teams) != 365:
+              failures.append(f"teams count {len(teams)} != 365")
+          if len(gaps) != 365:
+              failures.append(f"gaps count {len(gaps)} != 365")
+          if meta.get("teams") != len(teams):
+              failures.append(
+                  f"meta.teams {meta.get('teams')} != teams.json {len(teams)}")
+          if meta.get("players") != len(players):
+              failures.append(
+                  f"meta.players {meta.get('players')} != players.json {len(players)}")
+
+          missing_pace = [t["team"] for t in teams if "pace" not in t]
+          if missing_pace:
+              failures.append(f"teams missing pace: {missing_pace[:5]}")
+
+          no_key = [p["name"] for p in players if "jersey" not in p]
+          if no_key:
+              failures.append(f"players missing jersey key: {no_key[:5]}")
+          non_null = sum(1 for p in players if p.get("jersey"))
+          share = non_null / len(players) if players else 0
+          if share < 0.90:
+              failures.append(
+                  f"jersey non-null share {share:.1%} < 90% ({non_null}/{len(players)})")
+
+          for e in lineups:
+              b = {tuple(sorted(x["players"])) for x in e["best"]}
+              w = {tuple(sorted(x["players"])) for x in e["worst"]}
+              if b & w:
+                  failures.append(f"best/worst overlap for {e['team']}")
+              if "qualifying_units" not in e:
+                  failures.append(f"qualifying_units missing for {e['team']}")
+              elif e["qualifying_units"] < len(e["best"]) + len(e["worst"]):
+                  failures.append(
+                      f"qualifying_units {e['qualifying_units']} < best+worst "
+                      f"{len(e['best']) + len(e['worst'])} for {e['team']}")
+
+          if failures:
+              for f in failures:
+                  print("FAIL:", f)
+              sys.exit(1)
+          print(f"OK: {len(teams)} teams, {len(players)} players, "
+                f"jersey coverage {share:.1%}, lineups disjoint, "
+                f"meta counts match.")
+          EOF
